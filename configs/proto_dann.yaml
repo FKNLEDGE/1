@@ -1,0 +1,158 @@
+# Main configuration for Proto+DANN framework
+# Paper: "A Holistic Fusion Framework for Cross-Domain Sparse Event Detection"
+
+# Data configuration
+data:
+  # Domain specification (Section 3.4)
+  source_domain: 'hainan_rice'  # Source domain for training
+  target_domains: ['wheat']  # Target domains for domain adaptation (can be list or single domain)
+  window_size: 4  # hours
+  stride: 1  # hour
+  high_freq_interval: 20  # minutes (for EC, soil_T, soil_m)
+  low_freq_interval: 1440  # minutes (daily weather data)
+  lag_contextual: 1  # days (prevent look-ahead bias)
+  
+  # Features
+  high_freq_features: ['ec', 'soil_temp', 'soil_moisture']
+  low_freq_features: ['t_min', 't_mean', 't_max', 'precipitation', 'sunshine_hours']
+  
+  # Event Package protocol
+  ep_neighborhood: 4  # hours (±4h around event center)
+  guard_band: 4  # hours (exclusion zone on each side of split boundary)
+  guard_band_hours: 4  # Backward compatibility alias for guard_band
+  min_bp_length: 8  # hours (minimum Background Package length)
+  min_ep_length_hours: 8  # Minimum EP length for EP protocol (±4h = 8h total)
+  weekly_blocking: true  # enforce per-device weekly atomicity
+  
+  # Classes
+  num_classes: 3
+  class_names: ['Background', 'Fertilization', 'Irrigation']
+  
+  # Split ratios
+  source_train_ratio: 0.8
+  source_val_ratio: 0.2
+
+# Model architecture
+model:
+  # Embedding dimension (Section 3.3.1)
+  embedding_dim: 128
+  
+  # CNN component (Section 3.3.1)
+  cnn:
+    num_layers: 3
+    kernel_sizes: [8, 5, 3]
+    channels: [64, 128, 128]
+    activation: 'relu'
+    dropout: 0.1
+  
+  # LSTM component (Section 3.3.1)
+  lstm:
+    num_layers: 1
+    hidden_dim: 128
+    bidirectional: false
+    dropout: 0.0
+  
+  # Transformer component (Section 3.3.1)
+  transformer:
+    num_layers: 2
+    num_heads: 4
+    dim_feedforward: 512
+    dropout: 0.1
+  
+  # Prototypical head (Section 3.3.2, Eq. 1-3)
+  prototypical:
+    n_way: 3  # Number of classes
+    k_shot: 5  # Support samples per class
+    q_query: 15  # Query samples per class
+    distance_metric: 'euclidean'
+    temperature: 1.0
+  
+  # DANN head (Section 3.3.2, Eq. 5)
+  dann:
+    grl_lambda: 0.1  # Gradient Reversal Layer adaptation factor
+    hidden_dim: 128
+    dropout: 0.1
+
+# Training configuration (Section 3.4.1)
+training:
+  # Optimizer (Adam, Section 3.4.1)
+  optimizer: 'adam'
+  lr: 1.0e-3  # Initial learning rate
+  weight_decay: 1.0e-4
+  
+  # Learning rate schedule (cosine decay, Section 3.4.1)
+  lr_scheduler: 'cosine'
+  lr_min: 1.0e-5  # Minimum learning rate
+  
+  # Loss weights (Eq. 6)
+  lambda_proto: 1.0  # Prototypical loss weight
+  lambda_dann: 0.1  # Domain adversarial loss weight (λ in Eq. 6)
+  alpha_l1: 1.0e-4  # L1 regularization weight (α in Eq. 6)
+  
+  # Training protocol
+  max_epochs: 100
+  batch_size: 64  # Batch size for standard training
+  episodes_per_epoch: 100  # Number of episodes per epoch for prototypical training
+  early_stopping:
+    patience: 15
+    metric: 'macro_f1'
+    mode: 'max'
+  
+  # Class-balanced episodic sampling (Section 3.4.1)
+  episode_sampling:
+    class_balanced: true
+    with_replacement: true  # Allow repeated minority-class samples
+  
+  # Validation
+  val_frequency: 1  # Validate every epoch
+  save_best_only: true
+
+# Evaluation configuration (Section 3.4.3)
+evaluation:
+  # Window-level metrics
+  window_metrics: ['macro_f1', 'precision', 'recall', 'auc']
+  per_class_f1: true
+  
+  # Event-level metrics (Table 4)
+  event_metrics:
+    enable: true
+    iou_threshold: 0.5  # For event matching
+    metrics: ['event_f1', 'event_iou', 'onset_mae', 'duration_mae']
+  
+  # Calibration metrics (Section 3.4.3, Table 4)
+  calibration:
+    enable: true
+    n_bins: 10
+    temperature_scaling: false  # Not used in paper
+    metrics: ['ece', 'brier']
+  
+  # Cross-crop evaluation (Table 4)
+  crop_stratified: true
+  
+  # Threshold selection
+  threshold_selection:
+    split: 'source_val'  # Fixed on source-validation
+    frozen: true  # Never re-threshold on target
+
+# Reproducibility
+seed: 42
+deterministic: true
+num_runs: 5  # Table 2: Five independent runs
+
+# Hardware
+device: 'cuda'  # or 'cpu'
+num_workers: 4
+
+# Logging
+logging:
+  log_dir: './logs'
+  tensorboard: true
+  save_frequency: 10  # epochs
+  print_frequency: 1  # batches
+
+# Checkpointing
+checkpointing:
+  checkpoint_dir: './checkpoints'
+  save_best: true
+  save_last: true
+  save_interval: 50  # epochs
